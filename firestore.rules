@@ -1,0 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: products
+    // Document ID: productId (string)
+    // Fields:
+    //   - name: string (required)
+    //   - category: string (required)
+    //   - brand: string (required)
+    //   - price: number (required)
+    //   - stock: number (required)
+    //   - specifications: list of strings (optional)
+    //
+    // Collection: orders
+    // Document ID: orderId (string)
+    // Fields:
+    //   - customerName: string (required)
+    //   - items: list of objects (required)
+    //   - total: number (required)
+    //   - createdAt: timestamp (required)
+    //   - notes: string (optional)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == "iksancahyadi075@gmail.com" || 
+        request.auth.token.email == "designsansico@gmail.com"
+      );
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'category', 'brand', 'price', 'stock']) &&
+             data.name is string && data.name.size() > 0 &&
+             data.category is string &&
+             data.brand is string &&
+             data.price is number &&
+             data.stock is number;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['customerName', 'items', 'total', 'createdAt']) &&
+             data.customerName is string &&
+             data.items is list &&
+             data.total is number &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /{document=**} {
+      allow read: if true;
+    }
+
+    match /products/{productId} {
+      allow create, update: if isAdmin() && isValidProduct(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow create: if isAuthenticated() && isValidOrder(request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}
