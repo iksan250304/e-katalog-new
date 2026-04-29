@@ -2,7 +2,6 @@ import { ShoppingBag, Trash2, Plus, Minus, Send, X, CheckCircle2 } from 'lucide-
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils.js';
 import { useState } from 'react';
-import { db, collection, addDoc, serverTimestamp, handleFirestoreError, OperationType } from '../firebase.js';
 
 export default function OrderDraft({
   items,
@@ -26,8 +25,9 @@ export default function OrderDraft({
   const totalPrice = subtotal - discountAmount;
 
   const handleSubmit = async () => {
-    if (!customerName) {
-      setError('Mohon isi nama pelanggan');
+    // 1. Validasi Input
+    if (!customerName || !customerPhone) {
+      setError('Mohon isi nama dan nomor WA pelanggan');
       setTimeout(() => setError(null), 3000);
       return;
     }
@@ -36,58 +36,62 @@ export default function OrderDraft({
     setError(null);
     
     try {
-      // 1. Save to Firestore
-      const orderData = {
-        customerName,
-        customerPhone,
-        notes,
-        discount: discountValue,
-        items: items.map(item => ({
-          productId: item.productId,
-          productName: item.product.name,
-          quantity: item.quantity,
-          price: item.product.price
-        })),
-        subtotal,
-        discountAmount,
-        total: totalPrice,
-        createdAt: serverTimestamp(),
-        status: 'submitted'
-      };
+      // 2. Simpan ke Database Lokal MySQL
+      const orderPayload = new FormData();
+      orderPayload.append('customer_name', customerName);
+      orderPayload.append('customer_phone', customerPhone);
+      orderPayload.append('notes', notes);
+      orderPayload.append('discount', discountValue);
+      orderPayload.append('subtotal', subtotal);
+      orderPayload.append('total', totalPrice);
+      orderPayload.append('items', JSON.stringify(items.map(item => ({
+        product_id: item.productId,
+        name: item.product.name,
+        quantity: item.quantity,
+        price: item.product.price
+      }))));
 
-      await addDoc(collection(db, 'orders'), orderData);
+      const res = await fetch('http://localhost/sansico-medica-new/manage_orders.php?action=add_order', {
+        method: 'POST',
+        body: orderPayload
+      });
+      
+      const dbResult = await res.json();
 
-      // 2. Generate WhatsApp message
+      if (dbResult.status !== 'success') {
+        throw new Error(dbResult.message || "Gagal simpan ke database");
+      }
+
+      // 3. Generate Pesan WhatsApp
       const orderDetails = items.map(item => 
         `- ${item.product.name} (${item.quantity}x) @ Rp ${item.product.price.toLocaleString('id-ID')}`
       ).join('\n');
       
-      const message = `*HALO ${customerName.toUpperCase()}*\n` +
-        `Berikut adalah rincian pesanan Anda di *Sansico Medica*:\n\n` +
-        `*Item:*\n${orderDetails}\n\n` +
+      const message = `*PESANAN BARU - SANSICO MEDICA*\n\n` +
+        `Halo *${customerName.toUpperCase()}*,\n` +
+        `Berikut rincian pesanan Anda:\n\n` +
+        `*Daftar Barang:*\n${orderDetails}\n\n` +
         `*Subtotal:* Rp ${subtotal.toLocaleString('id-ID')}\n` +
         `*Diskon:* ${discountValue}% (-Rp ${discountAmount.toLocaleString('id-ID')})\n` +
-        `*TOTAL:* Rp ${totalPrice.toLocaleString('id-ID')}\n\n` +
+        `*TOTAL ESTIMASI:* Rp ${totalPrice.toLocaleString('id-ID')}\n\n` +
         `*Catatan:* ${notes || '-'}\n\n` +
-        `_Terima kasih telah mempercayai kami._`;
+        `_Pesanan Anda sedang diproses. Terima kasih._`;
 
       const encodedMessage = encodeURIComponent(message);
       
-      // Clean customer phone number (Recipient)
-      let cleanCustomerPhone = customerPhone.replace(/\D/g, '');
-      
-      if (cleanCustomerPhone) {
-        // Ensure it starts with 62
-        if (cleanCustomerPhone.startsWith('0')) {
-          cleanCustomerPhone = '62' + cleanCustomerPhone.substring(1);
-        } else if (!cleanCustomerPhone.startsWith('62')) {
-          cleanCustomerPhone = '62' + cleanCustomerPhone;
-        }
-
-        const whatsappUrl = `https://api.whatsapp.com/send?phone=${cleanCustomerPhone}&text=${encodedMessage}`;
-        window.open(whatsappUrl, '_blank');
+      // Bersihkan nomor HP
+      let cleanPhone = customerPhone.replace(/\D/g, '');
+      if (cleanPhone.startsWith('0')) {
+        cleanPhone = '62' + cleanPhone.substring(1);
+      } else if (!cleanPhone.startsWith('62')) {
+        cleanPhone = '62' + cleanPhone;
       }
 
+      // 4. Buka WhatsApp
+      const whatsappUrl = `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encodedMessage}`;
+      window.open(whatsappUrl, '_blank');
+
+      // 5. Animasi Sukses
       setIsSuccess(true);
       setTimeout(() => {
         onClearOrder();
@@ -96,10 +100,12 @@ export default function OrderDraft({
         setCustomerName('');
         setCustomerPhone('');
         setNotes('');
+        setDiscount(0);
       }, 2000);
 
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'orders');
+      console.error("Order Error:", err);
+      setError(err.message || "Gagal memproses pesanan ke server.");
     } finally {
       setIsSubmitting(false);
     }
@@ -235,20 +241,7 @@ export default function OrderDraft({
                   max="100"
                   value={discount}
                   onFocus={(e) => e.target.select()}
-                  onBlur={() => {
-                    if (discount === '') setDiscount(0);
-                  }}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === '') {
-                      setDiscount('');
-                    } else {
-                      const num = parseInt(val);
-                      if (!isNaN(num)) {
-                        setDiscount(Math.min(100, Math.max(0, num)));
-                      }
-                    }
-                  }}
+                  onChange={(e) => setDiscount(e.target.value)}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500 transition-all"
                 />
               </div>
@@ -257,7 +250,7 @@ export default function OrderDraft({
                 <textarea
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Instruksi pengiriman, diskon khusus, dll..."
+                  placeholder="Instruksi pengiriman..."
                   rows={3}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500 transition-all resize-none"
                 />

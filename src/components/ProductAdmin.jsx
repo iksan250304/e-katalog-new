@@ -27,7 +27,7 @@ export default function ProductAdmin({
   // Confirmation states
   const [confirmDelete, setConfirmDelete] = useState(null);
   
-  const isWarehouse = userRole === 'warehouse';
+  const isWarehouse = userRole === 'warehouse' || userRole === 'admin';
   const outOfStockProducts = products.filter(p => p.stock === 0);
   const outOfStockCount = outOfStockProducts.length;
 
